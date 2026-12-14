@@ -25,6 +25,7 @@ DEFAULT_LLM = os.path.join(LLM_DIR, "Qwen3-4B-Instruct-2507-Q8_0.gguf")
 TIMEOUT_SECONDS = 4.0          # give up and paste the raw text after this (short dictations)...
 TIMEOUT_PER_WORD = 0.03        # ...plus this per word: ~1 s per 100 words on an M5 Max, so ~3x headroom
 PIDFILE = os.path.join(LLM_DIR, ".llama-server.pid")
+DEFAULT_CORRECTION_KEYWORD = "scratch that"
 
 SYSTEM_PROMPT = """You clean up dictated text. The user spoke it into a dictation tool and it will be typed into whatever app they are using: an email, a chat, a document, or a prompt for an AI.
 
@@ -39,7 +40,28 @@ Fix:
 
 Keep everything else exactly as spoken: same words, same order, same meaning, same tone. Do not rephrase, summarise, shorten, expand, add greetings or sign-offs, or add anything.
 
-Output only the cleaned text, with no quotes and no explanation.{vocab}"""
+{corrections}Output only the cleaned text, with no quotes and no explanation.{vocab}"""
+
+CORRECTIONS_RULE = """Corrections: "{kw}" is the user's correction keyword, and the keyword itself is always removed. It cancels what came just before it:
+- Inside a sentence, it cancels the word, name, number or phrase just before it, and the words after it take its place.
+- Right after the end of a sentence, it cancels that whole sentence, and anything after it starts fresh.
+- At the very end, with nothing after it, it cancels the last sentence.
+Apply it only to the exact phrase "{kw}" used this way; any other wording ("no wait", "sorry", "actually") is ordinary speech and stays.
+
+"""
+
+CORRECTION_EXAMPLES = [
+    ("lets meet tuesday {kw} wednesday at ten thirty",
+     "Let's meet Wednesday at 10:30."),
+    ("can you send the draft to sam {kw} to jordan by friday",
+     "Can you send the draft to Jordan by Friday?"),
+    ("i think we should cut the second email. {kw}. lets keep it but make it shorter",
+     "Let's keep it but make it shorter."),
+    ("please send the notes to the team. also cc legal. {kw}",
+     "Please send the notes to the team."),
+    ("no wait for the results before we decide",
+     "No, wait for the results before we decide."),
+]
 
 EXAMPLES = [
     ("um so i think we should uh move the the design review to three thirty pm on thursday",
@@ -87,9 +109,11 @@ def model_label(path):
 class Cleaner:
     """Owns a llama-server process. clean(text) returns (text, changed_by_llm, seconds)."""
 
-    def __init__(self, model=DEFAULT_LLM, vocabulary=(), log=lambda msg: print(msg, file=sys.stderr, flush=True)):
+    def __init__(self, model=DEFAULT_LLM, vocabulary=(), log=lambda msg: print(msg, file=sys.stderr, flush=True),
+                 correction_keyword=DEFAULT_CORRECTION_KEYWORD):
         self.model = model
         self.vocabulary = list(vocabulary)
+        self.correction_keyword = correction_keyword   # None or "" turns self-corrections off
         self.log = log
         self.proc = None
         self.port = None
@@ -157,8 +181,11 @@ class Cleaner:
         if self.vocabulary:
             vocab = ("\n\nVocabulary (names and terms the user often says; use these spellings):\n- "
                      + "\n- ".join(self.vocabulary))
-        msgs = [{"role": "system", "content": SYSTEM_PROMPT.format(vocab=vocab)}]
-        for raw, clean in EXAMPLES:
+        kw = (self.correction_keyword or "").strip().lower()
+        corrections = CORRECTIONS_RULE.format(kw=kw) if kw else ""
+        msgs = [{"role": "system", "content": SYSTEM_PROMPT.format(vocab=vocab, corrections=corrections)}]
+        examples = EXAMPLES + ([(r.format(kw=kw), c) for r, c in CORRECTION_EXAMPLES] if kw else [])
+        for raw, clean in examples:
             msgs += [{"role": "user", "content": raw}, {"role": "assistant", "content": clean}]
         msgs.append({"role": "user", "content": text})
         return msgs
@@ -193,14 +220,22 @@ class Cleaner:
         out = re.sub(r"[ \t]+\n", "\n", out)     # no trailing spaces before line breaks
         if "\n" not in text and not re.search(r"new (line|paragraph)", text, re.I):
             out = re.sub(r"\s*\n\s*", " ", out)   # models add paragraphs to long text; keep it as spoken
-        reason = self.suspicious(text, out)
+        reason = self.suspicious(text, out, self.correction_keyword)
         if reason:
             self.log(f"[clean-up] kept raw text ({reason}): {out!r}")
             return text, False, time.monotonic() - t0
         return out, out != text, time.monotonic() - t0
 
     @staticmethod
-    def suspicious(raw, out):
+    def has_keyword(text, keyword):
+        """Whether the correction keyword was said, allowing whisper's punctuation between its words."""
+        if not keyword:
+            return False
+        pattern = r"[\W_]+".join(re.escape(w) for w in keyword.lower().split())
+        return re.search(rf"\b{pattern}\b", text.lower()) is not None
+
+    @staticmethod
+    def suspicious(raw, out, keyword=None):
         """Reasons to distrust the model's answer: it looks like a reply, not a clean-up."""
         if not out:
             return "empty"
@@ -217,7 +252,9 @@ class Cleaner:
             if new / len(out_words) > 0.35:
                 return f"{new} of {len(out_words)} words weren't in what you said"
         n_raw, n_out = len(raw.split()), len(out.split())
-        if n_raw >= 4 and not (0.6 * n_raw <= n_out <= 1.3 * n_raw + 2):
+        # A correction removes the corrected words, so it may be much shorter; nothing else may be.
+        shortest = 0.2 if Cleaner.has_keyword(raw, keyword) else 0.6
+        if n_raw >= 4 and not (shortest * n_raw <= n_out <= 1.3 * n_raw + 2):
             return f"length {n_raw} → {n_out} words"
         return None
 

@@ -2,7 +2,7 @@
 # Builds ~/Applications/PTT Dictate.app, a menu bar app that runs menubar.py.
 #
 # Python changes need no rebuild: the app runs the scripts in this folder.
-# Rebuilding changes the app's signature, so macOS may ask for permissions again.
+# Rebuild only after moving the folder or changing app/launcher.c.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HOME/Applications/PTT Dictate.app"
@@ -34,5 +34,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# Sign with the local certificate from make_signing_cert.sh if there is one, so macOS keeps
+# the app's permissions across rebuilds; otherwise ad-hoc (permissions reset on every rebuild).
+KC="$HOME/.ptt-dictate-signing/signing.keychain-db"
+if [ -f "$KC" ]; then
+  security unlock-keychain -p "$(cat "$HOME/.ptt-dictate-signing/keychain-password")" "$KC"
+  ID="$(security find-identity -p codesigning "$KC" | awk '/PTT Dictate Local Signing/ {print $2; exit}')"
+  codesign --force --keychain "$KC" --sign "$ID" "$APP"
+  echo "Signed with PTT Dictate Local Signing (permissions survive rebuilds)"
+else
+  codesign --force --sign - "$APP"
+  echo "Signed ad hoc: run ./make_signing_cert.sh once so rebuilds keep permissions"
+fi
 echo "Built $APP"

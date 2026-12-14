@@ -1,0 +1,12 @@
+# Self-corrections. Read the part before "=>" aloud, including "scratch that";
+# the clean-up should type the part after it. The last three must stay as they are.
+Let's meet Tuesday, scratch that, Wednesday at 10:30. => Let's meet Wednesday at 10:30.
+Please send the invoice to Sam, scratch that, to Jordan by the end of the week. => Please send the invoice to Jordan by the end of the week.
+The budget for the pilot is $20,000, scratch that, $25,000. => The budget for the pilot is $25,000.
+Can you book the large meeting room, scratch that, the small one for Thursday afternoon? => Can you book the small one for Thursday afternoon?
+We should move the launch to May. Scratch that. Let's keep it in April and cut the scope instead. => Let's keep it in April and cut the scope instead.
+Please review the deck before Monday. Also update the chart colors. Scratch that. => Please review the deck before Monday.
+The interview is with the design team, scratch that, the research team, at 2 p.m. => The interview is with the research team at 2 p.m.
+No, wait for the survey results before we decide anything.
+Sorry, I mean the earlier version of the spec, not the new one.
+The scratch file is in the shared drive, and that one is final.

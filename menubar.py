@@ -50,6 +50,9 @@ class DictationApp(rumps.App):
     def __init__(self):
         super().__init__("PTT Dictate", title=None, quit_button="Quit PTT Dictate")
         self.config = load_config()
+        if "correction_keyword" not in self.config:   # written out so it's visible and editable
+            self.config["correction_keyword"] = cleanup.DEFAULT_CORRECTION_KEYWORD
+            save_config(self.config)
         button = self.config.get("mouse_button")
         self.engine = ptt.Dictation(on_text=lambda text: ptt.log(f"→ {text}"),
                                     mouse_buttons=[button] if button else [], watch_mouse=True)
@@ -61,7 +64,8 @@ class DictationApp(rumps.App):
         self.cleaner = None
         self.cleanup_error = ""
         self.menu = [self.status_item, self.toggle_item, self.mouse_menu, self.cleanup_menu,
-                     rumps.MenuItem("Edit Vocabulary…", callback=self.edit_vocabulary), None,
+                     rumps.MenuItem("Edit Vocabulary…", callback=self.edit_vocabulary),
+                     rumps.MenuItem("Edit Settings…", callback=self.edit_settings), None,
                      rumps.MenuItem("Open Log", callback=lambda _: os.system(f'open -a Console "{LOG}"'))]
         self.shown = None
         self.error = ""
@@ -86,6 +90,10 @@ class DictationApp(rumps.App):
             shutil.copy(os.path.join(ptt.HERE, "vocabulary.example.txt"), path)
         # Default text editor; saved changes apply to the next dictation, no restart needed.
         subprocess.run(["open", "-t", path])
+
+    def edit_settings(self, _):
+        # config.json: mouse_button, cleanup_model, correction_keyword. Restart the app after editing.
+        subprocess.run(["open", "-t", CONFIG])
 
     # -- AI clean-up
 
@@ -112,6 +120,10 @@ class DictationApp(rumps.App):
             item = rumps.MenuItem(label, callback=lambda _, p=path: self.set_cleanup(p))
             item.state = int(path == current)
             self.cleanup_menu.add(item)
+        self.cleanup_menu.add(rumps.separator)
+        kw = self.config.get("correction_keyword")
+        self.cleanup_menu.add(rumps.MenuItem(
+            f"Correction keyword: “{kw}”" if kw else "Correction keyword: off"))   # change in Edit Settings…
 
     def set_cleanup(self, path):
         self.config["cleanup_model"] = os.path.basename(path) if path else None
@@ -128,7 +140,8 @@ class DictationApp(rumps.App):
             return
         self.stop_cleanup()
         self.cleanup_error = ""
-        c = self.cleaner = cleanup.Cleaner(model=path, log=ptt.log)
+        c = self.cleaner = cleanup.Cleaner(model=path, log=ptt.log,
+                                           correction_keyword=self.config.get("correction_keyword"))
         self.engine.cleaner = c
 
         def load():   # a few seconds; dictations paste raw text until it's ready

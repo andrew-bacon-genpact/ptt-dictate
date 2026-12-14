@@ -8,6 +8,8 @@
     .venv/bin/python eval.py score --cleanup --vocab   # ...and each of those with and without vocabulary.txt
 
 record saves evals/clips/NN.wav plus NN.ref.txt (the sentence as it was when recorded).
+A script line "what to say => what should be typed" (for self-corrections) shows only the
+first part to read and scores against the second.
 score prints a table and writes evals/results-YYYYmmdd-HHMMSS.md with every mistake.
 
 WER (word error rate) = (words substituted + deleted + inserted) / words in the reference,
@@ -53,9 +55,10 @@ def record(args):
     print(f"To record: {', '.join(map(str, todo))} of {len(sentences)} (already-recorded ones are skipped; --redo N to redo).")
     print("For each: Enter to start, read it, Enter to stop. s + Enter skips, q + Enter quits.\n")
 
-    for n, sentence in enumerate(sentences, 1):
+    for n, line in enumerate(sentences, 1):
         if n not in todo:
             continue
+        sentence, _, expected = (part.strip() for part in line.partition("=>"))
         stem = os.path.join(args.clips, f"{n:02d}")
         while True:
             print(f"[{n}/{len(sentences)}] {sentence}")
@@ -74,7 +77,7 @@ def record(args):
                 continue
             ptt.write_wav(stem + ".wav", audio)
             with open(stem + ".ref.txt", "w") as f:
-                f.write(sentence + "\n")
+                f.write((expected or sentence) + "\n")
             print(f"  saved {secs:.1f}s\n")
             break
         if cmd == "q":

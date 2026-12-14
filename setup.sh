@@ -20,4 +20,5 @@ download ggerganov/whisper.cpp ggml-large-v3-turbo-q5_0.bin models/ggml-large-v3
 # AI clean-up (default)
 download unsloth/Qwen3-4B-Instruct-2507-GGUF Qwen3-4B-Instruct-2507-Q8_0.gguf models/llm/Qwen3-4B-Instruct-2507-Q8_0.gguf
 
+./make_signing_cert.sh
 ./make_app.sh

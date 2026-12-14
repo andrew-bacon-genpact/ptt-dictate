@@ -10,7 +10,7 @@ On a new Mac (needs Homebrew):
 ./setup.sh
 ```
 
-It installs whisper.cpp and llama.cpp, creates `.venv`, downloads the default models into `models/` (not in git), and builds the app. Settings (`config.json`), the log, recordings and test clips also stay out of git.
+It installs whisper.cpp and llama.cpp, creates `.venv`, downloads the default models into `models/` (not in git), creates a local signing certificate, and builds the app. Settings (`config.json`), the log, recordings and test clips also stay out of git.
 
 ## Menu bar app
 
@@ -28,17 +28,29 @@ builds `~/Applications/PTT Dictate.app`. Open it from Spotlight or Finder; it li
 | waveform | Transcribing |
 | warning triangle | Error (the menu says what) |
 
-Click it for **Turn On / Turn Off**, **Mouse Trigger**, **AI Clean-up**, **Edit Vocabulary…**, **Open Log** and **Quit PTT Dictate**.
+Click it for **Turn On / Turn Off**, **Mouse Trigger**, **AI Clean-up**, **Edit Vocabulary…**, **Edit Settings…** (`config.json`; restart the app after saving), **Open Log** and **Quit PTT Dictate**.
 
-**Mouse Trigger** adds a mouse button you hold to talk, alongside fn+`: pick Wheel click, Back or Forward, or choose **Detect** and press the button you want. The choice is saved in `config.json`. The chosen button no longer does its normal job (e.g. wheel click won't open links in new tabs). If Logi Options+ has remapped a button to a keystroke or gesture, it won't reach PTT Dictate as a mouse button; set it back to a plain mouse button (e.g. "Middle button") in Options+ first. To start it at login, add it in System Settings → General → Login Items.
+**Mouse Trigger** adds a mouse button you hold to talk, alongside fn+`: pick Wheel click, Back or Forward, or choose **Detect** and press the button you want. The choice is saved in `config.json`. The chosen button no longer does its normal job (e.g. wheel click won't open links in new tabs). If Logi Options+ has remapped a button to a keystroke or gesture, it won't reach PTT Dictate as a mouse button; set it back to a plain mouse button (e.g. "Middle button") in Options+ first. To start it at login, add `~/Applications/PTT Dictate.app` in System Settings → General → Login Items (press ⌘⇧G in the file picker and type `~/Applications`).
 
-The app runs `menubar.py` from this folder, so Python changes take effect on the next launch with no rebuild. Rebuild (`./make_app.sh`) only if you move the folder; macOS then asks for its permissions again.
+The app runs `menubar.py` from this folder, so Python changes take effect on the next launch with no rebuild. Rebuild (`./make_app.sh`) only after moving the folder or changing `app/launcher.c`. It's signed with a local certificate from `./make_signing_cert.sh` (kept in `~/.ptt-dictate-signing/`, its own keychain, not your login keychain), so rebuilds keep the app's macOS permissions; without that certificate it's signed ad hoc and every rebuild needs the permissions granted again.
 
 ## AI clean-up
 
-After whisper transcribes, a small local model (default Qwen3 4B, run by llama.cpp's `llama-server`) tidies the text before it's pasted: punctuation, spoken punctuation ("comma", "question mark", "new paragraph"), number and time formats, filler words, and obvious mis-hearings such as "spend" for "spent". It's told never to answer or act on what you dictate, and if its output looks like anything more than a clean-up (much longer or shorter, new line breaks), or takes over 4 seconds, the raw text is pasted instead. It adds about 0.2 s for a sentence and roughly 1 s per 100 words for long dictations (the time limit grows with length). Line breaks are only added when you say "new line" or "new paragraph".
+After whisper transcribes, a small local model (default Qwen3 4B, run by llama.cpp's `llama-server`) tidies the text before it's pasted: punctuation, spoken punctuation ("comma", "question mark", "new paragraph"), number and time formats, filler words, and obvious mis-hearings such as "spend" for "spent". It's told never to answer or act on what you dictate, and if its output looks like anything more than a clean-up (much longer or shorter, code, mostly words you didn't say, a question turned into a statement), or takes over 4 seconds, the raw text is pasted instead. It adds about 0.2 s for a sentence and roughly 1 s per 100 words for long dictations (the time limit grows with length). Line breaks are only added when you say "new line" or "new paragraph".
 
 Pick the model, or Off, under **AI Clean-up** in the menu. Models live in `models/llm/`; the server starts with the app, stops when it's turned off, and the log shows the raw text whenever clean-up changed it. Try it from a terminal with `.venv/bin/python cleanup.py "um so we spend like 2500 dollars"`.
+
+### Self-corrections
+
+Say **"scratch that"** to correct yourself mid-dictation; the clean-up types only what you meant:
+
+| You say | It types |
+|---|---|
+| Let's meet Tuesday, scratch that, Wednesday at 10:30 | Let's meet Wednesday at 10:30. |
+| We should move the launch to May. Scratch that. Let's keep it in April. | Let's keep it in April. |
+| Please review the deck by Monday. Also update the colors. Scratch that. | Please review the deck by Monday. |
+
+Inside a sentence it replaces the word or phrase just before it; after a full sentence it cancels that sentence; at the end it cancels the last sentence. Only the exact keyword triggers it ("no wait", "sorry, I mean" stay as you said them), and only then may the result be much shorter than what you said. Change the keyword, or set it to `""` to turn this off, with `correction_keyword` under **Edit Settings…**; the AI Clean-up menu shows the current one. Needs AI clean-up on.
 
 ## Vocabulary
 
@@ -110,6 +122,13 @@ On a Mac keyboard F5 is the Dictation (microphone) key and sends a system event,
    .venv/bin/python eval.py score --cleanup          # the default whisper model, raw and with each AI clean-up model
    .venv/bin/python eval.py score --cleanup --vocab  # ...each with and without vocabulary.txt
    ```
+
+To test self-corrections, record [evals/corrections.txt](evals/corrections.txt): each line is "what to say => what should be typed", and the recorder only shows the first part.
+
+```bash
+.venv/bin/python eval.py record --script evals/corrections.txt --clips evals/clips-corrections
+.venv/bin/python eval.py score --clips evals/clips-corrections --cleanup
+```
 
 It prints each setup's word error rate (WER: words wrong, missing or added, ignoring case and punctuation), character error rate (CER: also counts case, punctuation and number formats) and time per clip, and writes `evals/results-<time>.md` listing every mistake. To judge the vocabulary fairly, test it on sentences you didn't build it from.
 
