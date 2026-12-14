@@ -36,7 +36,7 @@ The app runs `menubar.py` from this folder, so Python changes take effect on the
 
 ## AI clean-up
 
-After whisper transcribes, a small local model (default Qwen3 4B, run by llama.cpp's `llama-server`) tidies the text before it's pasted: punctuation, spoken punctuation ("comma", "question mark", "new paragraph"), number and time formats, filler words, and obvious mis-hearings such as "spend" for "spent". It's told never to answer or act on what you dictate, and if its output looks like anything more than a clean-up (much longer or shorter, new line breaks), or takes over 4 seconds, the raw text is pasted instead. It adds about 0.2 s.
+After whisper transcribes, a small local model (default Qwen3 4B, run by llama.cpp's `llama-server`) tidies the text before it's pasted: punctuation, spoken punctuation ("comma", "question mark", "new paragraph"), number and time formats, filler words, and obvious mis-hearings such as "spend" for "spent". It's told never to answer or act on what you dictate, and if its output looks like anything more than a clean-up (much longer or shorter, new line breaks), or takes over 4 seconds, the raw text is pasted instead. It adds about 0.2 s for a sentence and roughly 1 s per 100 words for long dictations (the time limit grows with length). Line breaks are only added when you say "new line" or "new paragraph".
 
 Pick the model, or Off, under **AI Clean-up** in the menu. Models live in `models/llm/`; the server starts with the app, stops when it's turned off, and the log shows the raw text whenever clean-up changed it. Try it from a terminal with `.venv/bin/python cleanup.py "um so we spend like 2500 dollars"`.
 
@@ -49,7 +49,7 @@ Genpact
 Jira: Giro, Jirra
 ```
 
-Whisper gets the terms (not the misheard forms) as a hint before each recording, and the AI clean-up gets the whole list to fix near-misses. Saved changes apply to the next dictation. Keep it to a few dozen terms: whisper only reads about the first 150 words, and if a recording has almost no speech it can "hear" the list itself, so a transcript made only of vocabulary words is dropped.
+The AI clean-up gets the whole list and fixes near-misses: in testing, "Corvex" and "Tandiwe" became "Quorvex" and "Thandiwe" once they were listed, so keep AI clean-up on for the vocabulary to work. Whisper also gets the terms (not the misheard forms) as a hint, but that made no measurable difference to its spelling. Saved changes apply to the next dictation. Keep it to a few dozen terms: whisper only reads about the first 150 words, and if a recording has almost no speech it can "hear" the list itself, so a transcript made only of vocabulary words is dropped.
 
 ## Run from a terminal
 

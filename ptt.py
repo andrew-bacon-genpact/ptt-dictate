@@ -104,6 +104,34 @@ def mouse_label(btn):
 TAP_DISABLED = (Quartz.kCGEventTapDisabledByTimeout, Quartz.kCGEventTapDisabledByUserInput)
 
 
+STREAM_CLOSE_TIMEOUT = 2.0
+STUCK_STREAMS = []   # streams CoreAudio wouldn't close; kept referenced, never touched again
+
+
+def close_stream(stream):
+    """Stop and close a mic stream without risking a hang.
+
+    CoreAudio can deadlock inside AudioOutputUnitStop (seen in eval.py record after a 30 s clip),
+    which would freeze the caller for good. Close on a helper thread; if it hasn't finished in
+    STREAM_CLOSE_TIMEOUT, abandon that stream and carry on. The audio is already captured.
+    """
+    done = threading.Event()
+
+    def work():
+        try:
+            stream.abort()      # don't wait for buffers to drain
+            stream.close()
+        except Exception as e:
+            log(f"[audio] closing mic: {e}")
+        finally:
+            done.set()
+
+    threading.Thread(target=work, daemon=True).start()
+    if not done.wait(STREAM_CLOSE_TIMEOUT):
+        STUCK_STREAMS.append(stream)
+        log(f"[audio] mic didn't close within {STREAM_CLOSE_TIMEOUT:.0f} s (CoreAudio hang); abandoned it and carried on")
+
+
 class Recorder:
     """Captures mono 16 kHz audio between start() and stop().
 
@@ -166,8 +194,7 @@ class Recorder:
             if stream is not None:
                 self.stream = None
         if stream is not None:
-            stream.stop()
-            stream.close()
+            close_stream(stream)
         if not frames:
             return np.zeros(0, dtype=np.int16)
         return np.concatenate(frames).reshape(-1)
@@ -231,15 +258,25 @@ class Vocabulary:
         return len(heard) >= 2 and all(w in vocab for w in heard)
 
 
+TIMESTAMP = re.compile(r"^\[\d\d:\d\d:\d\d\.\d+ --> \d\d:\d\d:\d\d\.\d+\]\s*")
+
+
 def transcribe_file(path, model, whisper_bin, language, prompt=None):
+    # Timestamps stay on and are stripped below: with -nt (no timestamps) whisper decodes each
+    # 30 s window as one block and can stop early, losing words near the window's end. That cost
+    # 7 words at 27-31 s in two of four long test recordings; with timestamps nothing was lost.
     result = subprocess.run(
-        [whisper_bin, "-m", model, "-f", path, "-l", language, "-nt", "-np"]
-        + (["--prompt", prompt] if prompt else []),
+        [whisper_bin, "-m", model, "-f", path, "-l", language, "-np"]
+        # Past 30 s whisper feeds its own earlier text back in, which can loop ("…on the way to go to
+        # leadership on the way to go to…"). Re-sending the vocabulary each window, or no carry-over
+        # at all, stopped that in testing on a 78 s dictation.
+        + (["--prompt", prompt, "--carry-initial-prompt"] if prompt else ["-mc", "0"]),
         capture_output=True, text=True,
     )
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or f"whisper-cli exited {result.returncode}")
-    return " ".join(line.strip() for line in result.stdout.splitlines() if line.strip())
+    lines = (TIMESTAMP.sub("", line).strip() for line in result.stdout.splitlines())
+    return " ".join(line for line in lines if line)
 
 
 def transcribe(audio, model, whisper_bin, language, prompt=None):
@@ -473,8 +510,7 @@ class Dictation:
         if self.rec is not None:
             self.rec.stop()
             if self.rec.stream is not None:
-                self.rec.stream.stop()
-                self.rec.stream.close()
+                close_stream(self.rec.stream)
             self.rec = None
         self._set("off")
 

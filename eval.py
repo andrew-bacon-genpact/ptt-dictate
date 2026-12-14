@@ -44,17 +44,24 @@ def record(args):
     os.makedirs(args.clips, exist_ok=True)
     device, mic_name, _ = ptt.pick_mic(args.device)
     print(f"Mic: {mic_name}")
-    print(f"{len(sentences)} sentences. For each: Enter to start, read it, Enter to stop.")
-    print("Type s + Enter to skip, q + Enter to quit. Existing clips are kept unless you re-record them.\n")
+    redo = set(args.redo or [])
+    todo = [n for n in range(1, len(sentences) + 1)
+            if n in redo or not os.path.exists(os.path.join(args.clips, f"{n:02d}.wav"))]
+    if not todo:
+        print(f"All {len(sentences)} are recorded. Use --redo N to re-record one.")
+        return
+    print(f"To record: {', '.join(map(str, todo))} of {len(sentences)} (already-recorded ones are skipped; --redo N to redo).")
+    print("For each: Enter to start, read it, Enter to stop. s + Enter skips, q + Enter quits.\n")
 
     for n, sentence in enumerate(sentences, 1):
+        if n not in todo:
+            continue
         stem = os.path.join(args.clips, f"{n:02d}")
-        have = os.path.exists(stem + ".wav")
         while True:
             print(f"[{n}/{len(sentences)}] {sentence}")
-            cmd = input(f"  {'(recorded; Enter to redo, s to keep) ' if have else ''}Enter to start › ").strip().lower()
+            cmd = input("  Enter to start › ").strip().lower()
             if cmd == "q":
-                return
+                break
             if cmd == "s":
                 break
             rec = ptt.Recorder(device=device, always_on=False)
@@ -70,7 +77,11 @@ def record(args):
                 f.write(sentence + "\n")
             print(f"  saved {secs:.1f}s\n")
             break
-    print(f"Done. Now run: .venv/bin/python eval.py score")
+        if cmd == "q":
+            break
+    print(f"Done. Score with: .venv/bin/python eval.py score --clips {os.path.relpath(args.clips, HERE)}")
+    if ptt.STUCK_STREAMS:
+        os._exit(0)   # a hung CoreAudio stream would also hang the normal exit
 
 
 # ---- score -------------------------------------------------------------------
@@ -209,6 +220,7 @@ def main():
     r.add_argument("--script", default=SCRIPT)
     r.add_argument("--clips", default=CLIPS)
     r.add_argument("--device", default=None, help="mic name substring (default: built-in MacBook mic)")
+    r.add_argument("--redo", type=int, nargs="+", metavar="N", help="re-record these numbers")
     s = sub.add_parser("score", help="transcribe the clips with each model and report accuracy")
     s.add_argument("--clips", default=CLIPS)
     s.add_argument("--models", nargs="+", help="whisper model files (default: every models/ggml-*.bin, "

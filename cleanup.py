@@ -22,7 +22,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 LLM_DIR = os.path.join(HERE, "models", "llm")
 DEFAULT_LLM = os.path.join(LLM_DIR, "Qwen3-4B-Instruct-2507-Q8_0.gguf")
-TIMEOUT_SECONDS = 4.0          # give up and paste the raw text after this
+TIMEOUT_SECONDS = 4.0          # give up and paste the raw text after this (short dictations)...
+TIMEOUT_PER_WORD = 0.03        # ...plus this per word: ~1 s per 100 words on an M5 Max, so ~3x headroom
 PIDFILE = os.path.join(LLM_DIR, ".llama-server.pid")
 
 SYSTEM_PROMPT = """You clean up dictated text. The user spoke it into a dictation tool and it will be typed into whatever app they are using: an email, a chat, a document, or a prompt for an AI.
@@ -47,6 +48,10 @@ EXAMPLES = [
      "Claude, draft a short reply that thanks Priya and confirms Tuesday's workshop."),
     ("okay the middle click button seems to be working comma was there anything else we were supposed to work on question mark",
      "Okay, the middle click button seems to be working. Was there anything else we were supposed to work on?"),
+    ("first the timeline new paragraph second the budget",
+     "First, the timeline.\n\nSecond, the budget."),
+    ("thanks for the update new line talk soon",
+     "Thanks for the update.\nTalk soon."),
     ("what time is it in london right now",
      "What time is it in London right now?"),
     ("we spend about 2500 dollars last month which is like 15 percent over budget and there going to ask about it",
@@ -167,8 +172,13 @@ class Cleaner:
         }).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions", data=body,
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as r:
-            return json.load(r)["choices"][0]["message"]["content"]
+        timeout = TIMEOUT_SECONDS + TIMEOUT_PER_WORD * len(text.split())
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            choice = json.load(r)["choices"][0]
+        if choice.get("finish_reason") == "length":
+            # A clean-up is about as long as the input; running out of room means it wrote something else.
+            raise ValueError("answer hit the length limit (not a clean-up)")
+        return choice["message"]["content"]
 
     def clean(self, text):
         t0 = time.monotonic()
@@ -181,6 +191,8 @@ class Cleaner:
             return text, False, time.monotonic() - t0
         out = out.strip().strip('"“”').strip()
         out = re.sub(r"[ \t]+\n", "\n", out)     # no trailing spaces before line breaks
+        if "\n" not in text and not re.search(r"new (line|paragraph)", text, re.I):
+            out = re.sub(r"\s*\n\s*", " ", out)   # models add paragraphs to long text; keep it as spoken
         reason = self.suspicious(text, out)
         if reason:
             self.log(f"[clean-up] kept raw text ({reason}): {out!r}")
@@ -192,11 +204,21 @@ class Cleaner:
         """Reasons to distrust the model's answer: it looks like a reply, not a clean-up."""
         if not out:
             return "empty"
+        if "```" in out:
+            return "contains a code block"
+        if raw.rstrip().endswith("?") and not out.rstrip().endswith("?"):
+            return "turned a question into a statement"
+        # A clean-up reuses the speaker's words; an answer or rewrite brings in its own.
+        said = {w.strip(".,;:!?\"'()—-").lower() for w in raw.split()}
+        out_words = [w.strip(".,;:!?\"'()—-").lower() for w in out.split()]
+        out_words = [w for w in out_words if w]
+        if len(out_words) >= 4:
+            new = sum(1 for w in out_words if w not in said and not any(c.isdigit() for c in w))
+            if new / len(out_words) > 0.35:
+                return f"{new} of {len(out_words)} words weren't in what you said"
         n_raw, n_out = len(raw.split()), len(out.split())
         if n_raw >= 4 and not (0.6 * n_raw <= n_out <= 1.3 * n_raw + 2):
             return f"length {n_raw} → {n_out} words"
-        if "\n" in out and "\n" not in raw and not re.search(r"new (line|paragraph)", raw, re.I):
-            return "added line breaks"
         return None
 
 
