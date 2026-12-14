@@ -1,0 +1,14 @@
+# PTT Dictate vocabulary: names and terms you say that speech recognition gets wrong.
+#
+# One per line, spelled the way you want it typed:
+#     Genpact
+# Optionally add what it tends to be misheard as, after a colon (helps the AI clean-up):
+#     Jira: Giro, Jirra
+#
+# Saved changes apply to your next dictation. Keep it short (a few dozen terms):
+# speech recognition only reads about the first 150 words.
+
+Claude
+Figma
+Jira: Giro, Jirra
+Asana

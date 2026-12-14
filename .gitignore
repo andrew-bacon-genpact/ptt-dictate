@@ -1,0 +1,11 @@
+# Runtime data: large, machine-specific or private
+.venv/
+__pycache__/
+models/
+recordings/
+evals/clips/
+evals/results-*.md
+config.json
+ptt.log
+.DS_Store
+vocabulary.txt

@@ -1,0 +1,16 @@
+# Reading script for eval.py. One sentence per line; lines starting with # are ignored.
+# Edit freely: add the names, jargon and kinds of messages you actually dictate.
+# Each recording keeps a copy of its sentence, so editing this later won't misalign old clips.
+
+Hello, my name is Andrew Bacon.
+The quick brown fox jumps over the lazy dog.
+Can we move the design review to Thursday at 3:30 p.m.?
+I'll send the Figma link and the Jira ticket to the team after lunch.
+Please summarize the last three customer interviews and flag any pricing concerns.
+The API returns a 404 error when the user ID is missing.
+Their team said they're going to update the roadmap over there.
+We spent about $2,500 on the pilot, which is roughly 15% under budget.
+Claude, draft a short reply that thanks Priya and confirms Tuesday's workshop.
+Honestly, I think the onboarding flow is too long; users drop off at step four.
+Let's set up a follow-up with the Genpact and Maui stakeholders next week.
+When you get a chance, could you pull the usage numbers for October, compare them with September, and put the highlights in a two-page summary for the leadership meeting?
