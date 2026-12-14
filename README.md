@@ -1,24 +1,62 @@
-# ptt-dictate
+# PTT Dictate
 
-Hold a key or mouse button, speak, release: whisper.cpp transcribes locally and types the text into whichever app has focus.
+Push-to-talk dictation for macOS that runs entirely on your Mac. Hold a key (fn+`) or a mouse button, speak, and let go: your words are transcribed and typed into whatever app has the cursor (email, Slack, a doc, a browser, a prompt for Claude).
+
+It's for switching from typing to talking anywhere, without turning on macOS Dictation and without sending audio to a cloud service.
+
+- **Private:** speech recognition ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) and the optional AI clean-up ([llama.cpp](https://github.com/ggml-org/llama.cpp) with Qwen3 4B) both run locally. Nothing leaves the Mac.
+- **Fast:** a sentence is typed in under a second after you let go; a minute of speech takes about 3 seconds.
+- **Tidy:** the AI clean-up fixes punctuation, numbers ("2500 dollars" → $2,500), filler words and names from your vocabulary list, and understands "comma", "new paragraph" and "scratch that".
+- **Unobtrusive:** it lives in the menu bar, the mic is only open while you hold the trigger, and your clipboard is restored after each paste.
+
+## What you need
+
+- A Mac with **Apple Silicon** (M1 or later). Intel Macs aren't supported.
+- **16 GB of memory or more** for the AI clean-up. On smaller Macs setup skips it, and dictation works without it.
+- About **7 GB of free disk space** (2 GB without the clean-up).
+- **[Homebrew](https://brew.sh)**. Installing it also installs Apple's command-line tools, which setup needs.
 
 ## Setup
 
-On a new Mac (needs Homebrew):
+1. **Get the code** (if the repo is private, ask for access first):
 
-```bash
-./setup.sh
-```
+   ```bash
+   git clone https://github.com/andrew-bacon-genpact/ptt-dictate.git
+   cd ptt-dictate
+   ```
 
-It installs whisper.cpp and llama.cpp, creates `.venv`, downloads the default models into `models/` (not in git), creates a local signing certificate, and builds the app. Settings (`config.json`), the log, recordings and test clips also stay out of git.
+2. **Run setup.** It checks your Mac, installs whisper.cpp, llama.cpp and Python 3.14 with Homebrew, downloads the models (about 4.5 GB), and builds the app. Allow 5–15 minutes, mostly downloading. It's safe to run again if it stops partway.
+
+   ```bash
+   ./setup.sh
+   ```
+
+   `./setup.sh --no-cleanup` skips the AI clean-up model; `./setup.sh --with-cleanup` downloads it even on a Mac with less than 16 GB.
+
+3. **Open PTT Dictate** from Spotlight or `~/Applications`. It appears in the menu bar as a mic icon, not in the Dock.
+
+4. **Grant permissions.** In System Settings → Privacy & Security, turn on PTT Dictate under **Accessibility** and **Input Monitoring** (it listens for the trigger and presses Cmd+V to paste). Then choose **Turn On** from its menu.
+
+5. **Try it.** Click into any text field, hold **fn+`** (the key left of 1), say something, and let go. Allow the microphone the first time.
+
+6. **Optional:**
+   - **Edit Vocabulary…** in the menu: add names and jargon you use, so they're spelled right.
+   - **Mouse Trigger** in the menu: use a mouse button (such as wheel click) as well as fn+`.
+   - **Start at login:** add `~/Applications/PTT Dictate.app` in System Settings → General → Login Items (in the file picker, press ⌘⇧G and type `~/Applications`).
+
+If dictation doesn't start, the menu shows what's wrong; **Open Log** has the details. Each Mac builds and signs its own copy of the app, so the permissions belong to that Mac's build.
+
+## Using it
+
+- **Hold fn+`** (or your mouse button), speak, release. Short pauses are fine; keep holding until you've finished.
+- **Say punctuation** if you want it exactly: "comma", "period", "question mark", "new line", "new paragraph". Otherwise the clean-up punctuates for you.
+- **Say "scratch that"** to correct yourself: "Let's meet Tuesday, scratch that, Wednesday" types "Let's meet Wednesday."
+- **It won't act on what you say.** "Write me an email to Sam" is typed as words, not answered.
+- **Password fields** block dictation (macOS Secure Input). That's intended.
 
 ## Menu bar app
 
-```bash
-./make_app.sh
-```
-
-builds `~/Applications/PTT Dictate.app`. Open it from Spotlight or Finder; it lives in the menu bar (no Dock icon):
+Setup builds `~/Applications/PTT Dictate.app` (`./make_app.sh` rebuilds it). It lives in the menu bar:
 
 | Icon | Meaning |
 |---|---|
@@ -30,7 +68,7 @@ builds `~/Applications/PTT Dictate.app`. Open it from Spotlight or Finder; it li
 
 Click it for **Turn On / Turn Off**, **Mouse Trigger**, **AI Clean-up**, **Edit Vocabulary…**, **Edit Settings…** (`config.json`; restart the app after saving), **Open Log** and **Quit PTT Dictate**.
 
-**Mouse Trigger** adds a mouse button you hold to talk, alongside fn+`: pick Wheel click, Back or Forward, or choose **Detect** and press the button you want. The choice is saved in `config.json`. The chosen button no longer does its normal job (e.g. wheel click won't open links in new tabs). If Logi Options+ has remapped a button to a keystroke or gesture, it won't reach PTT Dictate as a mouse button; set it back to a plain mouse button (e.g. "Middle button") in Options+ first. To start it at login, add `~/Applications/PTT Dictate.app` in System Settings → General → Login Items (press ⌘⇧G in the file picker and type `~/Applications`).
+**Mouse Trigger** adds a mouse button you hold to talk, alongside fn+`: pick Wheel click, Back or Forward, or choose **Detect** and press the button you want. The choice is saved in `config.json`. The chosen button no longer does its normal job (e.g. wheel click won't open links in new tabs). If Logi Options+ has remapped a button to a keystroke or gesture, it won't reach PTT Dictate as a mouse button; set it back to a plain mouse button (e.g. "Middle button") in Options+ first.
 
 The app runs `menubar.py` from this folder, so Python changes take effect on the next launch with no rebuild. Rebuild (`./make_app.sh`) only after moving the folder or changing `app/launcher.c`. It's signed with a local certificate from `./make_signing_cert.sh` (kept in `~/.ptt-dictate-signing/`, its own keychain, not your login keychain), so rebuilds keep the app's macOS permissions; without that certificate it's signed ad hoc and every rebuild needs the permissions granted again.
 
@@ -66,7 +104,7 @@ The AI clean-up gets the whole list and fixes near-misses: in testing, "Corvex" 
 ## Run from a terminal
 
 ```bash
-cd ~/Documents/GitHub/ptt-dictate && .venv/bin/python ptt.py
+.venv/bin/python ptt.py      # from the repo folder
 ```
 
 Click into any text field (Mail, Slack, a browser, Notes) and hold **fn+`** to dictate. The text is pasted at the cursor: it goes on the clipboard, the script presses Cmd+V, and your previous clipboard is put back half a second later. Each paste ends with a space, so consecutive dictations join up.
@@ -134,7 +172,7 @@ It prints each setup's word error rate (WER: words wrong, missing or added, igno
 
 ## Models
 
-`models/` holds three whisper models. The default is `ggml-large-v3-turbo-q5_0.bin`, chosen with `eval.py` on my own voice:
+Setup downloads one whisper model, `ggml-large-v3-turbo-q5_0.bin`, chosen with `eval.py` on one person's voice:
 
 | Model | Word errors | Seconds per clip |
 |---|---|---|
@@ -142,4 +180,25 @@ It prints each setup's word error rate (WER: words wrong, missing or added, igno
 | small.en | 5.4% | 0.47 |
 | base.en | 9.5% | 0.35 |
 
-Pass `--model models/ggml-small.en.bin` to use another from the terminal, or change `DEFAULT_MODEL` in `ptt.py` for the app.
+The smaller ones are faster and use less memory. To try one, download it into `models/`:
+
+```bash
+curl -L -o models/ggml-small.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin
+```
+
+then pass `--model models/ggml-small.en.bin` from the terminal, or change `DEFAULT_MODEL` in `ptt.py` for the app.
+
+The AI clean-up uses Qwen3 4B (4 GB, about 5 GB of memory while the app is on). Any instruct model in GGUF format placed in `models/llm/` appears under **AI Clean-up** in the menu; Qwen3 30B-A3B was slightly more accurate in testing but needs about 19 GB of memory.
+
+## Files
+
+| | |
+|---|---|
+| `setup.sh` | One-time setup |
+| `menubar.py` | The menu bar app |
+| `ptt.py` | Recording, transcription, triggers and pasting (also runs on its own from a terminal) |
+| `cleanup.py` | AI clean-up |
+| `eval.py`, `evals/` | Accuracy tests on your own voice |
+| `make_app.sh`, `app/launcher.c`, `make_signing_cert.sh` | Build and sign the app |
+
+Kept out of git: `models/`, `.venv/`, `config.json` (settings), `vocabulary.txt`, `ptt.log`, recordings and test clips.
