@@ -55,7 +55,10 @@ class DictationApp(rumps.App):
             save_config(self.config)
         button = self.config.get("mouse_button")
         self.engine = ptt.Dictation(on_text=lambda text: ptt.log(f"→ {text}"),
-                                    mouse_buttons=[button] if button else [], watch_mouse=True)
+                                    mouse_buttons=[button] if button else [], watch_mouse=True,
+                                    mute_output=self.config.get("mute_while_talking", True))
+        self.mute_item = rumps.MenuItem("Mute Sound While Talking", callback=self.toggle_mute)
+        self.mute_item.state = int(self.engine.mute_output)
         self.status_item = rumps.MenuItem("Off")
         self.toggle_item = rumps.MenuItem("Turn On", callback=self.toggle)
         self.mouse_menu = rumps.MenuItem("Mouse Trigger")
@@ -63,7 +66,7 @@ class DictationApp(rumps.App):
         self.detected = None       # button number from the tap thread, applied on the main thread
         self.cleaner = None
         self.cleanup_error = ""
-        self.menu = [self.status_item, self.toggle_item, self.mouse_menu, self.cleanup_menu,
+        self.menu = [self.status_item, self.toggle_item, self.mouse_menu, self.cleanup_menu, self.mute_item,
                      rumps.MenuItem("Edit Vocabulary…", callback=self.edit_vocabulary),
                      rumps.MenuItem("Edit Settings…", callback=self.edit_settings), None,
                      rumps.MenuItem("Open Log", callback=lambda _: os.system(f'open -a Console "{LOG}"'))]
@@ -91,8 +94,15 @@ class DictationApp(rumps.App):
         # Default text editor; saved changes apply to the next dictation, no restart needed.
         subprocess.run(["open", "-t", path])
 
+    def toggle_mute(self, item):
+        self.engine.mute_output = not self.engine.mute_output
+        item.state = int(self.engine.mute_output)
+        self.config["mute_while_talking"] = self.engine.mute_output
+        save_config(self.config)
+
     def edit_settings(self, _):
-        # config.json: mouse_button, cleanup_model, correction_keyword. Restart the app after editing.
+        # config.json: mouse_button, cleanup_model, correction_keyword, mute_while_talking.
+        # Restart the app after editing.
         subprocess.run(["open", "-t", CONFIG])
 
     # -- AI clean-up
@@ -155,6 +165,7 @@ class DictationApp(rumps.App):
         threading.Thread(target=load, daemon=True).start()
 
     def stop_cleanup(self, *_):
+        self.engine.muter.restore()   # never quit with the sound muted by us
         c, self.cleaner, self.engine.cleaner = self.cleaner, None, None
         if c is not None:
             c.stop()

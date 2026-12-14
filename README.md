@@ -7,7 +7,7 @@ It's for switching from typing to talking anywhere, without turning on macOS Dic
 - **Private:** speech recognition ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) and the optional AI clean-up ([llama.cpp](https://github.com/ggml-org/llama.cpp) with Qwen3 4B) both run locally. Nothing leaves the Mac.
 - **Fast:** a sentence is typed in under a second after you let go; a minute of speech takes about 3 seconds.
 - **Tidy:** the AI clean-up fixes punctuation, numbers ("2500 dollars" → $2,500), filler words and names from your vocabulary list, and understands "comma", "new paragraph" and "scratch that".
-- **Unobtrusive:** it lives in the menu bar, the mic is only open while you hold the trigger, and your clipboard is restored after each paste.
+- **Unobtrusive:** it lives in the menu bar, the mic is only open while you hold the trigger, your clipboard is restored after each paste, and the Mac's sound is muted while you talk (so music isn't transcribed) and comes back when you let go.
 
 ## What you need
 
@@ -66,11 +66,13 @@ Setup builds `~/Applications/PTT Dictate.app` (`./make_app.sh` rebuilds it). It 
 | waveform | Transcribing |
 | warning triangle | Error (the menu says what) |
 
-Click it for **Turn On / Turn Off**, **Mouse Trigger**, **AI Clean-up**, **Edit Vocabulary…**, **Edit Settings…** (`config.json`; restart the app after saving), **Open Log** and **Quit PTT Dictate**.
+Click it for **Turn On / Turn Off**, **Mouse Trigger**, **AI Clean-up**, **Mute Sound While Talking**, **Edit Vocabulary…**, **Edit Settings…** (`config.json`; restart the app after saving), **Open Log** and **Quit PTT Dictate**.
 
 **Mouse Trigger** adds a mouse button you hold to talk, alongside fn+`: pick Wheel click, Back or Forward, or choose **Detect** and press the button you want. The choice is saved in `config.json`. The chosen button no longer does its normal job (e.g. wheel click won't open links in new tabs). If Logi Options+ has remapped a button to a keystroke or gesture, it won't reach PTT Dictate as a mouse button; set it back to a plain mouse button (e.g. "Middle button") in Options+ first.
 
 The app runs `menubar.py` from this folder, so Python changes take effect on the next launch with no rebuild. Rebuild (`./make_app.sh`) only after moving the folder or changing `app/launcher.c`. It's signed with a local certificate from `./make_signing_cert.sh` (kept in `~/.ptt-dictate-signing/`, its own keychain, not your login keychain), so rebuilds keep the app's macOS permissions; without that certificate it's signed ad hoc and every rebuild needs the permissions granted again.
+
+**Mute Sound While Talking** (on by default) mutes the Mac's sound output the moment you press the trigger and unmutes it when you let go, so music or a video playing through the speakers isn't picked up. If the Mac was already muted, it stays muted. It mutes whatever the sound is playing through, headphones included; untick it if you'd rather keep listening while you dictate on headphones. A few outputs (some HDMI displays) have no mute control; the log says so, and sound keeps playing. `python mute.py` shows the current output and whether it can be muted.
 
 ## AI clean-up
 
@@ -112,6 +114,7 @@ Click into any text field (Mail, Slack, a browser, Notes) and hold **fn+`** to d
 Options:
 
 - `--no-paste` only prints the text.
+- `--no-mute` leaves the Mac's sound playing while you talk.
 - `--keep-clipboard` leaves the transcript on the clipboard instead of restoring it.
 - `--suffix ""` drops the trailing space (or `--suffix $'\n'` for a new line).
 - `--probe` prints the code each key and mouse button sends, so you can pick triggers.
@@ -196,7 +199,9 @@ The AI clean-up uses Qwen3 4B (4 GB, about 5 GB of memory while the app is on). 
 |---|---|
 | `setup.sh` | One-time setup |
 | `menubar.py` | The menu bar app |
-| `ptt.py` | Recording, transcription, triggers and pasting (also runs on its own from a terminal) |
+| `ptt.py` | Transcription, triggers and pasting (also runs on its own from a terminal) |
+| `mic.py` | Microphone capture, in a helper process that's restarted if macOS's audio system hangs |
+| `mute.py` | Muting the sound while you talk |
 | `cleanup.py` | AI clean-up |
 | `eval.py`, `evals/` | Accuracy tests on your own voice |
 | `make_app.sh`, `app/launcher.c`, `make_signing_cert.sh` | Build and sign the app |

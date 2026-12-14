@@ -13,7 +13,6 @@ The menu bar app (menubar.py) runs the same engine with the default settings.
 """
 
 import argparse
-import collections
 import os
 import queue
 import re
@@ -31,11 +30,12 @@ import Quartz
 from AppKit import NSEvent, NSPasteboard, NSPasteboardItem
 from pynput import keyboard, mouse
 
+import mute
+from mic import MicProcess, Recorder, SAMPLE_RATE, PREROLL_SECONDS  # noqa: F401 (re-exported)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MODEL = os.path.join(HERE, "models", "ggml-large-v3-turbo-q5_0.bin")  # best on eval.py: 4.1% WER, ~0.55 s
-SAMPLE_RATE = 16000          # what whisper expects
 MIN_SECONDS = 0.3            # ignore accidental taps
-PREROLL_SECONDS = 0.5        # audio kept from just before the press (always-on mode)
 RECORDINGS = os.path.join(HERE, "recordings")
 VOCAB_FILE = os.path.join(HERE, "vocabulary.txt")
 VOCAB_PROMPT_WORDS = 150     # whisper reads at most ~224 tokens of prompt; stay well under
@@ -102,102 +102,6 @@ def mouse_label(btn):
 
 
 TAP_DISABLED = (Quartz.kCGEventTapDisabledByTimeout, Quartz.kCGEventTapDisabledByUserInput)
-
-
-STREAM_CLOSE_TIMEOUT = 2.0
-STUCK_STREAMS = []   # streams CoreAudio wouldn't close; kept referenced, never touched again
-
-
-def close_stream(stream):
-    """Stop and close a mic stream without risking a hang.
-
-    CoreAudio can deadlock inside AudioOutputUnitStop (seen in eval.py record after a 30 s clip),
-    which would freeze the caller for good. Close on a helper thread; if it hasn't finished in
-    STREAM_CLOSE_TIMEOUT, abandon that stream and carry on. The audio is already captured.
-    """
-    done = threading.Event()
-
-    def work():
-        try:
-            stream.abort()      # don't wait for buffers to drain
-            stream.close()
-        except Exception as e:
-            log(f"[audio] closing mic: {e}")
-        finally:
-            done.set()
-
-    threading.Thread(target=work, daemon=True).start()
-    if not done.wait(STREAM_CLOSE_TIMEOUT):
-        STUCK_STREAMS.append(stream)
-        log(f"[audio] mic didn't close within {STREAM_CLOSE_TIMEOUT:.0f} s (CoreAudio hang); abandoned it and carried on")
-
-
-class Recorder:
-    """Captures mono 16 kHz audio between start() and stop().
-
-    always_on keeps the input stream open and remembers the last PREROLL_SECONDS,
-    which go in front of each recording. That covers Bluetooth mics (AirPods send
-    ~0.8 s of silence after opening) and the moment between pressing and speaking.
-    """
-
-    def __init__(self, device=None, always_on=True):
-        self.device = device
-        self.always_on = always_on
-        self.frames = []
-        self.preroll = collections.deque()
-        self.preroll_len = 0
-        self.recording = False
-        self.stream = None
-        self.lock = threading.Lock()
-        if always_on:
-            self._open()
-
-    def _callback(self, indata, _frames, _time, status):
-        if status:
-            print(f"[audio] {status}", file=sys.stderr)
-        chunk = indata.copy()
-        with self.lock:  # held only briefly by start/stop, so the audio thread never waits long
-            if self.recording:
-                self.frames.append(chunk)
-            elif self.always_on:
-                self.preroll.append(chunk)
-                self.preroll_len += len(chunk)
-                while self.preroll and self.preroll_len - len(self.preroll[0]) >= PREROLL_SECONDS * SAMPLE_RATE:
-                    self.preroll_len -= len(self.preroll.popleft())
-
-    def _open(self):
-        self.stream = sd.InputStream(
-            samplerate=SAMPLE_RATE, channels=1, dtype="int16",
-            device=self.device, callback=self._callback,
-        )
-        self.stream.start()
-
-    def start(self):
-        with self.lock:
-            if self.recording:
-                return False
-            self.frames = list(self.preroll)
-            self.preroll.clear()
-            self.preroll_len = 0
-            self.recording = True
-        if not self.always_on:
-            self._open()
-        return True
-
-    def stop(self):
-        with self.lock:
-            if not self.recording:
-                return None
-            self.recording = False
-            frames, self.frames = self.frames, []
-            stream = None if self.always_on else self.stream
-            if stream is not None:
-                self.stream = None
-        if stream is not None:
-            close_stream(stream)
-        if not frames:
-            return np.zeros(0, dtype=np.int16)
-        return np.concatenate(frames).reshape(-1)
 
 
 def write_wav(path, audio):
@@ -438,13 +342,17 @@ class Dictation:
     def __init__(self, keys=(DEFAULT_TRIGGER,), mouse_buttons=(), model=DEFAULT_MODEL, language="en",
                  device=None, mic_mode=None, paste=True, keep_clipboard=False, suffix=" ",
                  save=False, on_state=None, on_text=None, watch_mouse=None, cleaner=None,
-                 vocabulary=VOCAB_FILE):
+                 vocabulary=VOCAB_FILE, mute_output=True):
         self.triggers = [KeyTrigger(k) for k in keys]
         self.mouse_buttons = set(mouse_buttons)   # can be changed while running
         # Watch the mouse even with no button set, so buttons can be added or detected later.
         self.watch_mouse = bool(mouse_buttons) if watch_mouse is None else watch_mouse
         self.on_mouse_detect = None                # set to a callback to learn the next extra button
         self.cleaner = cleaner                     # cleanup.Cleaner, or None for raw whisper text
+        # Mute the Mac's sound while the trigger is held, so music isn't transcribed. Can be
+        # switched while running.
+        self.mute_output = mute_output
+        self.muter = mute.OutputMuter(log=log)
         self.vocabulary = Vocabulary(vocabulary) if vocabulary else None
         self.model, self.language, self.device, self.mic_mode = model, language, device, mic_mode
         self.do_paste, self.keep_clipboard, self.suffix, self.save = paste, keep_clipboard, suffix, save
@@ -485,7 +393,11 @@ class Dictation:
         # especially) stay open with a pre-roll so the first word isn't clipped.
         always_on = self.mic_mode == "always-on" or (self.mic_mode != "on-demand" and not builtin)
         self.mic_desc = f"{self.mic_name} ({'always on, 0.5 s pre-roll' if always_on else 'opens while held'})"
-        self.rec = Recorder(device=device, always_on=always_on)
+        self.rec = MicProcess(device=device, always_on=always_on)   # mic in a helper process; see mic.py
+        try:
+            mute.default_output()   # the first CoreAudio call takes ~70 ms; pay it now, not on a press
+        except OSError:
+            pass
 
         kl = self.listeners["key"] = KeyListener(darwin_intercept=self._key_intercept)
         kl.start()
@@ -509,9 +421,9 @@ class Dictation:
         self.active_key = None
         if self.rec is not None:
             self.rec.stop()
-            if self.rec.stream is not None:
-                close_stream(self.rec.stream)
+            self.rec.close()
             self.rec = None
+        self.muter.restore()
         self._set("off")
 
     # -- event taps (must return fast, or macOS disables them)
@@ -577,11 +489,16 @@ class Dictation:
                 if rec is None or not self.running:
                     continue
                 if cmd == "start":
+                    if self.mute_output:
+                        self.muter.mute()      # before the mic opens, so no music gets in
                     if rec.start():
                         self._set("recording")
                         log("● recording…")
+                    elif not rec.recording:
+                        self.muter.restore()
                     continue
                 audio = rec.stop()
+                self.muter.restore()           # only undoes a mute it made
                 if audio is None:
                     continue
                 if len(audio) / SAMPLE_RATE < MIN_SECONDS:
@@ -698,6 +615,7 @@ def main():
     p.add_argument("--suffix", default=" ", help="appended to each pasted transcript (default: a space, so dictations join up)")
     p.add_argument("--vocab", default=VOCAB_FILE, help="vocabulary file (default: vocabulary.txt)")
     p.add_argument("--no-vocab", action="store_true", help="don't use a vocabulary file")
+    p.add_argument("--no-mute", action="store_true", help="don't mute the Mac's sound while the trigger is held")
     p.add_argument("--save", action="store_true", help="keep each clip and its transcript in recordings/")
     p.add_argument("--list-devices", action="store_true")
     p.add_argument("--probe", action="store_true", help="print key and mouse codes instead of dictating")
@@ -715,7 +633,7 @@ def main():
             language=args.language, device=args.device,
             mic_mode="on-demand" if args.on_demand else "always-on" if args.always_on else None,
             paste=not args.no_paste, keep_clipboard=args.keep_clipboard, suffix=args.suffix, save=args.save,
-            vocabulary=None if args.no_vocab else args.vocab,
+            vocabulary=None if args.no_vocab else args.vocab, mute_output=not args.no_mute,
         )
         d.start()
     except (RuntimeError, ValueError) as e:

@@ -40,7 +40,7 @@ def read_script(path):
 # ---- record ------------------------------------------------------------------
 
 def record(args):
-    import ptt  # needs the mic libraries; score doesn't
+    import mic, ptt  # need the mic libraries; score doesn't
 
     sentences = read_script(args.script)
     os.makedirs(args.clips, exist_ok=True)
@@ -67,10 +67,11 @@ def record(args):
                 break
             if cmd == "s":
                 break
-            rec = ptt.Recorder(device=device, always_on=False)
+            rec = mic.MicProcess(device=device, always_on=False)
             rec.start()
             input("  ● recording… Enter to stop › ")
             audio = rec.stop()
+            rec.close()
             secs = len(audio) / ptt.SAMPLE_RATE
             if secs < 0.5:
                 print("  too short, try again")
@@ -83,8 +84,6 @@ def record(args):
         if cmd == "q":
             break
     print(f"Done. Score with: .venv/bin/python eval.py score --clips {os.path.relpath(args.clips, HERE)}")
-    if ptt.STUCK_STREAMS:
-        os._exit(0)   # a hung CoreAudio stream would also hang the normal exit
 
 
 # ---- score -------------------------------------------------------------------
