@@ -4,7 +4,7 @@ Push-to-talk dictation for macOS that runs entirely on your Mac. Hold a key (fn+
 
 It's for switching from typing to talking anywhere, without turning on macOS Dictation and without sending audio to a cloud service.
 
-- **Private:** speech recognition ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) and the optional AI clean-up ([llama.cpp](https://github.com/ggml-org/llama.cpp) with Qwen3 4B) both run locally. Nothing leaves the Mac.
+- **Private:** speech recognition ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)) and the optional AI clean-up ([llama.cpp](https://github.com/ggml-org/llama.cpp) with Qwen3 4B) both run locally. Nothing leaves the Mac, and the app keeps no record of what you say unless you turn on its [debug log](#debug-log).
 - **Fast:** a sentence is typed in under a second after you let go; a minute of speech takes about 3 seconds.
 - **Tidy:** the AI clean-up fixes punctuation, numbers ("2500 dollars" → $2,500), filler words and names from your vocabulary list, and understands "comma", "new paragraph" and "scratch that".
 - **Unobtrusive:** it lives in the menu bar, the mic is only open while you hold the trigger, your clipboard is restored after each paste, and the Mac's sound is muted while you talk (so music isn't transcribed) and comes back when you let go.
@@ -18,7 +18,7 @@ It's for switching from typing to talking anywhere, without turning on macOS Dic
 
 ## Setup
 
-1. **Get the code** (if the repo is private, ask for access first):
+1. **Get the code:**
 
    ```bash
    git clone https://github.com/andrew-bacon-genpact/ptt-dictate.git
@@ -44,7 +44,18 @@ It's for switching from typing to talking anywhere, without turning on macOS Dic
    - **Mouse Trigger** in the menu: use a mouse button (such as wheel click) as well as fn+`.
    - **Start at login:** add `~/Applications/PTT Dictate.app` in System Settings → General → Login Items (in the file picker, press ⌘⇧G and type `~/Applications`).
 
-If dictation doesn't start, the menu shows what's wrong; **Open Log** has the details. Each Mac builds and signs its own copy of the app, so the permissions belong to that Mac's build.
+If dictation doesn't start, the menu shows what's wrong; for more detail, turn on the [debug log](#debug-log). Each Mac builds and signs its own copy of the app, so the permissions belong to that Mac's build.
+
+## Updating
+
+From the `ptt-dictate` folder:
+
+```bash
+git pull
+./setup.sh
+```
+
+Then choose **Quit PTT Dictate** from its menu and open it again. Your settings, vocabulary, downloaded models and macOS permissions are kept.
 
 ## Using it
 
@@ -66,19 +77,27 @@ Setup builds `~/Applications/PTT Dictate.app` (`./make_app.sh` rebuilds it). It 
 | waveform | Transcribing |
 | warning triangle | Error (the menu says what) |
 
-Click it for **Turn On / Turn Off**, **Mouse Trigger**, **AI Clean-up**, **Mute Sound While Talking**, **Edit Vocabulary…**, **Edit Settings…** (`config.json`; restart the app after saving), **Open Log** and **Quit PTT Dictate**.
+Click it for **Turn On / Turn Off**, **Mouse Trigger**, **AI Clean-up**, **Mute Sound While Talking**, **Edit Vocabulary…**, **Edit Settings…** (`config.json`; restart the app after saving), **Log for Debugging**, **Open Log** and **Quit PTT Dictate**.
 
 **Mouse Trigger** adds a mouse button you hold to talk, alongside fn+`: pick Wheel click, Back or Forward, or choose **Detect** and press the button you want. The choice is saved in `config.json`. The chosen button no longer does its normal job (e.g. wheel click won't open links in new tabs). If Logi Options+ has remapped a button to a keystroke or gesture, it won't reach PTT Dictate as a mouse button; set it back to a plain mouse button (e.g. "Middle button") in Options+ first.
 
 The app runs `menubar.py` from this folder, so Python changes take effect on the next launch with no rebuild. Rebuild (`./make_app.sh`) only after moving the folder or changing `app/launcher.c`. It's signed with a local certificate from `./make_signing_cert.sh` (kept in `~/.ptt-dictate-signing/`, its own keychain, not your login keychain), so rebuilds keep the app's macOS permissions; without that certificate it's signed ad hoc and every rebuild needs the permissions granted again.
 
-**Mute Sound While Talking** (on by default) mutes the Mac's sound output the moment you press the trigger and unmutes it when you let go, so music or a video playing through the speakers isn't picked up. If the Mac was already muted, it stays muted. It mutes whatever the sound is playing through, headphones included; untick it if you'd rather keep listening while you dictate on headphones. A few outputs (some HDMI displays) have no mute control; the log says so, and sound keeps playing. `python mute.py` shows the current output and whether it can be muted.
+**Mute Sound While Talking** (on by default) mutes the Mac's sound output the moment you press the trigger and unmutes it when you let go, so music or a video playing through the speakers isn't picked up. If the Mac was already muted, it stays muted. It mutes whatever the sound is playing through, headphones included; untick it if you'd rather keep listening while you dictate on headphones. A few outputs (some HDMI displays) have no mute control; sound keeps playing on those. `python mute.py` shows the current output and whether it can be muted.
+
+### Debug log
+
+Off by default: the app keeps nothing you dictate (each recording is a temporary file, deleted once it's transcribed). If something goes wrong, tick **Log for Debugging** in the menu, make the problem happen again, then choose **Open Log**. Untick it when you're done.
+
+While it's on, `ptt.log` in this folder records timings, errors and **the full text of everything you dictate**. It stays on your Mac, but read it before sending it to anyone. Unticking stops the logging and leaves the file there; delete it if you don't want to keep it.
+
+If the app won't open at all, quit any running copy and run `.venv/bin/python menubar.py` from this folder: errors print in the terminal.
 
 ## AI clean-up
 
 After whisper transcribes, a small local model (default Qwen3 4B, run by llama.cpp's `llama-server`) tidies the text before it's pasted: punctuation, spoken punctuation ("comma", "question mark", "new paragraph"), number and time formats, filler words, and obvious mis-hearings such as "spend" for "spent". It's told never to answer or act on what you dictate, and if its output looks like anything more than a clean-up (much longer or shorter, code, mostly words you didn't say, a question turned into a statement), or takes over 4 seconds, the raw text is pasted instead. It adds about 0.2 s for a sentence and roughly 1 s per 100 words for long dictations (the time limit grows with length). Line breaks are only added when you say "new line" or "new paragraph".
 
-Pick the model, or Off, under **AI Clean-up** in the menu. Models live in `models/llm/`; the server starts with the app, stops when it's turned off, and the log shows the raw text whenever clean-up changed it. Try it from a terminal with `.venv/bin/python cleanup.py "um so we spend like 2500 dollars"`.
+Pick the model, or Off, under **AI Clean-up** in the menu. Models live in `models/llm/`; the server starts with the app, stops when it's turned off, and the [debug log](#debug-log), when on, shows the raw text whenever clean-up changed it. Try it from a terminal with `.venv/bin/python cleanup.py "um so we spend like 2500 dollars"`.
 
 ### Self-corrections
 
@@ -206,4 +225,4 @@ The AI clean-up uses Qwen3 4B (4 GB, about 5 GB of memory while the app is on). 
 | `eval.py`, `evals/` | Accuracy tests on your own voice |
 | `make_app.sh`, `app/launcher.c`, `make_signing_cert.sh` | Build and sign the app |
 
-Kept out of git: `models/`, `.venv/`, `config.json` (settings), `vocabulary.txt`, `ptt.log`, recordings and test clips.
+Kept out of git: `models/`, `.venv/`, `config.json` (settings), `vocabulary.txt`, `ptt.log` (the debug log), recordings and test clips.

@@ -1,4 +1,14 @@
-sounddevice
-pynput
-numpy
-rumps
+# The versions this is tested with. To upgrade: install newer ones, test, then update these.
+numpy==2.5.5
+pynput==1.8.2
+rumps==0.4.0
+sounddevice==0.5.6
+# Pulled in by the packages above
+cffi==2.1.1
+pycparser==3.12
+pyobjc-core==13.1
+pyobjc-framework-ApplicationServices==13.1
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-CoreText==13.1
+pyobjc-framework-Quartz==13.1
+six==1.17.0

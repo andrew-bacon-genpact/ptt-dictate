@@ -2,7 +2,8 @@
 """Menu bar app for ptt-dictate: shows whether dictation is on, and turns it on/off.
 
 Icon: mic.slash = off, mic = ready, red mic.fill = recording, waveform = transcribing.
-Launched by "PTT Dictate.app" (see make_app.sh); logs go to ptt.log beside this file.
+Launched by "PTT Dictate.app" (see make_app.sh). Nothing is logged unless "Log for Debugging"
+is ticked in the menu; then messages, including dictated text, go to ptt.log beside this file.
 """
 
 import json
@@ -37,6 +38,38 @@ def save_config(cfg):
     with open(CONFIG, "w") as f:
         json.dump(cfg, f, indent=2)
 
+
+class DebugLog:
+    """Stands in for stdout/stderr: appends to ptt.log while on, discards everything while off."""
+
+    def __init__(self):
+        self.file = None
+        self.lock = threading.RLock()   # engine threads write while the menu switches it
+
+    def set(self, on):
+        with self.lock:
+            if on and self.file is None:
+                self.file = open(LOG, "a", buffering=1, opener=lambda p, flags: os.open(p, flags, 0o600))
+            elif not on and self.file is not None:
+                self.file.close()
+                self.file = None
+
+    def write(self, s):
+        with self.lock:
+            if self.file is not None:
+                self.file.write(s)
+        return len(s)
+
+    def flush(self):
+        pass   # line-buffered
+
+    def isatty(self):
+        return False
+
+
+DEBUG_LOG = DebugLog()
+
+
 ICONS = {
     "off": ("mic.slash", None),
     "ready": ("mic", None),
@@ -59,6 +92,9 @@ class DictationApp(rumps.App):
                                     mute_output=self.config.get("mute_while_talking", True))
         self.mute_item = rumps.MenuItem("Mute Sound While Talking", callback=self.toggle_mute)
         self.mute_item.state = int(self.engine.mute_output)
+        self.log_item = rumps.MenuItem("Log for Debugging (saves what you say)", callback=self.toggle_log)
+        self.open_log_item = rumps.MenuItem("Open Log")
+        self.show_log_state()
         self.status_item = rumps.MenuItem("Off")
         self.toggle_item = rumps.MenuItem("Turn On", callback=self.toggle)
         self.mouse_menu = rumps.MenuItem("Mouse Trigger")
@@ -69,7 +105,7 @@ class DictationApp(rumps.App):
         self.menu = [self.status_item, self.toggle_item, self.mouse_menu, self.cleanup_menu, self.mute_item,
                      rumps.MenuItem("Edit Vocabulary…", callback=self.edit_vocabulary),
                      rumps.MenuItem("Edit Settings…", callback=self.edit_settings), None,
-                     rumps.MenuItem("Open Log", callback=lambda _: os.system(f'open -a Console "{LOG}"'))]
+                     self.log_item, self.open_log_item]
         self.shown = None
         self.error = ""
         self.toggle_requested = False
@@ -100,8 +136,29 @@ class DictationApp(rumps.App):
         self.config["mute_while_talking"] = self.engine.mute_output
         save_config(self.config)
 
+    def toggle_log(self, _):
+        on = not self.config.get("debug_log", False)
+        try:
+            DEBUG_LOG.set(on)
+        except OSError as e:
+            rumps.alert("Couldn't open the log", str(e))
+            return
+        self.config["debug_log"] = on
+        save_config(self.config)
+        self.show_log_state()
+        if on:
+            ptt.log(f"--- Logging turned on {time.strftime('%Y-%m-%d %H:%M:%S')}")
+
+    def show_log_state(self):
+        self.log_item.state = int(self.config.get("debug_log", False))
+        # Greyed out until there's a log to open.
+        self.open_log_item.set_callback(self.open_log if os.path.exists(LOG) else None)
+
+    def open_log(self, _):
+        subprocess.run(["open", "-a", "Console", LOG])
+
     def edit_settings(self, _):
-        # config.json: mouse_button, cleanup_model, correction_keyword, mute_while_talking.
+        # config.json: mouse_button, cleanup_model, correction_keyword, mute_while_talking, debug_log.
         # Restart the app after editing.
         subprocess.run(["open", "-t", CONFIG])
 
@@ -266,9 +323,13 @@ class DictationApp(rumps.App):
 
 
 def main():
-    if not sys.stderr.isatty():
-        log = open(LOG, "a", buffering=1)
-        sys.stdout = sys.stderr = log
+    # From a terminal everything prints there instead, which also shows errors at startup.
+    if sys.stderr is None or not sys.stderr.isatty():
+        sys.stdout = sys.stderr = DEBUG_LOG
+        try:
+            DEBUG_LOG.set(load_config().get("debug_log", False))
+        except OSError:
+            pass   # a log that can't be opened mustn't stop dictation
     ptt.log(f"--- PTT Dictate started {time.strftime('%Y-%m-%d %H:%M:%S')}")
     DictationApp().run()
 
