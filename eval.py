@@ -44,7 +44,7 @@ def record(args):
 
     sentences = read_script(args.script)
     os.makedirs(args.clips, exist_ok=True)
-    device, mic_name, _ = ptt.pick_mic(args.device)
+    _, mic_name, _ = ptt.pick_mic(args.device)
     print(f"Mic: {mic_name}")
     redo = set(args.redo or [])
     todo = [n for n in range(1, len(sentences) + 1)
@@ -67,7 +67,7 @@ def record(args):
                 break
             if cmd == "s":
                 break
-            rec = mic.MicProcess(device=device, always_on=False)
+            rec = mic.MicProcess(device=mic_name, always_on=False)
             rec.start()
             input("  ● recording… Enter to stop › ")
             audio = rec.stop()

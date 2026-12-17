@@ -36,6 +36,7 @@ from mic import MicProcess, Recorder, SAMPLE_RATE, PREROLL_SECONDS  # noqa: F401
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MODEL = os.path.join(HERE, "models", "ggml-large-v3-turbo-q5_0.bin")  # best on eval.py: 4.1% WER, ~0.55 s
 MIN_SECONDS = 0.3            # ignore accidental taps
+SILENT_PEAK = 3              # of 32767: no working mic is this quiet (a silent room peaks at 200+)
 RECORDINGS = os.path.join(HERE, "recordings")
 VOCAB_FILE = os.path.join(HERE, "vocabulary.txt")
 VOCAB_PROMPT_WORDS = 150     # whisper reads at most ~224 tokens of prompt; stay well under
@@ -388,12 +389,12 @@ class Dictation:
             raise RuntimeError("whisper-cli not found. Install with: brew install whisper-cpp")
         if not os.path.exists(self.model):
             raise RuntimeError(f"Model not found: {self.model}")
-        device, self.mic_name, builtin = pick_mic(self.device)
+        _, self.mic_name, builtin = pick_mic(self.device)
         # The built-in mic is live at once, so it can open per press. Others (Bluetooth
         # especially) stay open with a pre-roll so the first word isn't clipped.
         always_on = self.mic_mode == "always-on" or (self.mic_mode != "on-demand" and not builtin)
         self.mic_desc = f"{self.mic_name} ({'always on, 0.5 s pre-roll' if always_on else 'opens while held'})"
-        self.rec = MicProcess(device=device, always_on=always_on)   # mic in a helper process; see mic.py
+        self.rec = MicProcess(device=self.mic_name, always_on=always_on)   # mic in a helper process; see mic.py
         try:
             mute.default_output()   # the first CoreAudio call takes ~70 ms; pay it now, not on a press
         except OSError:
@@ -496,6 +497,7 @@ class Dictation:
                         log("● recording…")
                     elif not rec.recording:
                         self.muter.restore()
+                        self._set("error", f"Couldn't open {self.mic_name}. Try again, or turn off and on.")
                     continue
                 audio = rec.stop()
                 self.muter.restore()           # only undoes a mute it made
@@ -504,6 +506,11 @@ class Dictation:
                 if len(audio) / SAMPLE_RATE < MIN_SECONDS:
                     log("  (too short, ignored)")
                     self._set("ready")
+                    continue
+                if max(audio.max(), -int(audio.min())) <= SILENT_PEAK:
+                    # Whisper "hears" phrases like "Thank you." in silence, so don't ask it.
+                    log("  (no sound at all from the mic)")
+                    self._set("error", f"No sound from {self.mic_name}. Is it muted? Try turning off and on.")
                     continue
                 self._set("transcribing")
                 self.jobs.put(audio)

@@ -113,6 +113,18 @@ class Recorder:
 
 # ---- the helper process --------------------------------------------------------------------
 
+def input_index(name):
+    """Current device number of the input called name.
+
+    Looked up each time a helper starts: macOS renumbers devices as they come and go, so a
+    number kept from earlier can end up pointing at a different, silent device.
+    """
+    for i, d in enumerate(sd.query_devices()):
+        if d["name"] == name and d["max_input_channels"] > 0:
+            return i
+    raise RuntimeError(f"{name} isn't connected")
+
+
 def _send(tag, payload=b""):
     out = sys.stdout.buffer
     out.write(tag + struct.pack("<I", len(payload)) + payload)
@@ -123,9 +135,10 @@ def helper_main(argv):
     device = None
     always_on = "--always-on" in argv
     if "--device" in argv:
-        d = argv[argv.index("--device") + 1]
-        device = int(d) if d.lstrip("-").isdigit() else d
+        device = argv[argv.index("--device") + 1]
     try:
+        if device is not None:
+            device = input_index(device)
         rec = Recorder(device=device, always_on=always_on)
     except Exception as e:
         _send(b"E", f"can't open the mic: {e}".encode())
@@ -155,7 +168,10 @@ def helper_main(argv):
 # ---- the app's side ------------------------------------------------------------------------
 
 class MicProcess:
-    """start()/stop() like Recorder, with the mic in a helper process that's replaced if it hangs."""
+    """start()/stop() like Recorder, with the mic in a helper process that's replaced if it hangs.
+
+    device is the mic's name, not its number (see input_index); None is the system default.
+    """
 
     HELPER = os.path.abspath(__file__)
 
@@ -176,7 +192,7 @@ class MicProcess:
     def _spawn(self):
         cmd = [sys.executable, self.HELPER, "--helper"]
         if self.device is not None:
-            cmd += ["--device", str(self.device)]
+            cmd += ["--device", self.device]
         if self.always_on:
             cmd.append("--always-on")
         self.msgs = queue.Queue()
